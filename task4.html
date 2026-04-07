@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Music Player</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0d0d1a; --surface: #1a1a2e; --card: #16213e;
+    --accent: #6366f1; --accent2: #a855f7;
+    --text: #e2e8f0; --muted: #94a3b8; --border: rgba(99,102,241,0.2);
+  }
+  body {
+    min-height: 100vh; background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Segoe UI', sans-serif; color: var(--text); overflow: hidden;
+  }
+  #bgCanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+  .container {
+    position: relative; z-index: 1;
+    display: flex; gap: 1.5rem; align-items: flex-start;
+    width: 100%; max-width: 920px; padding: 1.5rem;
+  }
+  /* Player */
+  .player {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 24px; padding: 2rem; width: 340px; flex-shrink: 0;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+  }
+  .art-wrap {
+    position: relative; width: 100%; aspect-ratio: 1;
+    border-radius: 16px; overflow: hidden; margin-bottom: 1.5rem;
+  }
+  .art-wrap canvas { width: 100%; height: 100%; display: block; }
+  .art-overlay {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 5rem; background: rgba(0,0,0,0.15);
+  }
+  .disc {
+    position: absolute; inset: 0; border-radius: 16px;
+    background: conic-gradient(from 0deg,#6366f1,#a855f7,#ec4899,#06b6d4,#6366f1);
+    opacity: 0; transition: opacity 0.4s;
+    animation: spin 8s linear infinite; animation-play-state: paused;
+  }
+  .disc.playing { opacity: 0.15; animation-play-state: running; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Album cover animated bg */
+  .album-bg {
+    position: absolute; inset: 0; border-radius: 16px;
+    background-size: 300% 300%;
+    animation: albumShift 6s ease infinite;
+    transition: background 0.8s;
+  }
+  @keyframes albumShift {
+    0%   { background-position: 0% 50%; }
+    50%  { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+  }
+  .album-emoji {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 5rem; z-index: 2;
+    animation: emojiPulse 2s ease-in-out infinite;
+    animation-play-state: paused;
+  }
+  .album-emoji.playing { animation-play-state: running; }
+  @keyframes emojiPulse {
+    0%,100% { transform: scale(1) rotate(0deg); }
+    25%     { transform: scale(1.12) rotate(-4deg); }
+    75%     { transform: scale(1.08) rotate(4deg); }
+  }
+  /* Vinyl ring */
+  .vinyl-ring {
+    position: absolute; inset: 20%; border-radius: 50%;
+    border: 3px solid rgba(255,255,255,0.15);
+    box-shadow: 0 0 0 8px rgba(255,255,255,0.05), 0 0 0 16px rgba(255,255,255,0.03);
+    animation: spin 4s linear infinite; animation-play-state: paused;
+  }
+  .vinyl-ring.playing { animation-play-state: running; }
+
+  /* Lang badge */
+  .lang-badge {
+    font-size: 0.6rem; padding: 0.1rem 0.4rem; border-radius: 4px;
+    font-weight: 700; margin-left: 0.3rem; vertical-align: middle;
+  }
+  .lang-te { background: rgba(251,191,36,0.2); color: #fbbf24; }
+  .lang-hi { background: rgba(249,115,22,0.2); color: #f97316; }
+  .lang-ta { background: rgba(16,185,129,0.2); color: #10b981; }
+  .lang-en { background: rgba(99,102,241,0.2); color: #818cf8; }
+
+  .song-info { text-align: center; margin-bottom: 1.2rem; }
+  .song-title {
+    font-size: 1.1rem; font-weight: 700; margin-bottom: 0.3rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .song-artist { font-size: 0.85rem; color: var(--muted); }
+
+  /* Progress bar */
+  .progress-wrap { margin-bottom: 0.4rem; }
+  .progress-bar {
+    width: 100%; height: 6px; border-radius: 3px;
+    background: var(--surface); cursor: pointer;
+    appearance: none; outline: none; border: none;
+    accent-color: var(--accent);
+  }
+  .progress-bar::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 3px; background: var(--surface);
+  }
+  .progress-bar::-webkit-slider-thumb {
+    appearance: none; width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; margin-top: -4px;
+    box-shadow: 0 0 8px rgba(99,102,241,0.9); cursor: pointer;
+  }
+  .progress-bar::-moz-range-progress { background: var(--accent); height: 6px; border-radius: 3px; }
+  .progress-bar::-moz-range-thumb {
+    width: 14px; height: 14px; border-radius: 50%; border: none;
+    background: #fff; box-shadow: 0 0 8px rgba(99,102,241,0.9); cursor: pointer;
+  }
+  .time-row {
+    display: flex; justify-content: space-between;
+    font-size: 0.75rem; color: var(--muted); margin-bottom: 1.2rem;
+  }
+  /* Controls */
+  .controls {
+    display: flex; align-items: center; justify-content: center;
+    gap: 1rem; margin-bottom: 1.4rem;
+  }
+  .ctrl-btn {
+    background: none; border: none; color: var(--muted);
+    cursor: pointer; font-size: 1.2rem; transition: color 0.2s, transform 0.2s; padding: 0.3rem;
+  }
+  .ctrl-btn:hover { color: var(--text); transform: scale(1.15); }
+  .ctrl-btn.active { color: var(--accent); }
+  .play-btn {
+    width: 54px; height: 54px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border: none; color: #fff; font-size: 1.4rem; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 20px rgba(99,102,241,0.5); transition: transform 0.2s, box-shadow 0.2s;
+  }
+  .play-btn:hover { transform: scale(1.08); box-shadow: 0 0 30px rgba(99,102,241,0.7); }
+  .volume-row { display: flex; align-items: center; gap: 0.7rem; }
+  .vol-icon { font-size: 1rem; color: var(--muted); cursor: pointer; }
+  .volume-bar {
+    flex: 1; height: 4px; border-radius: 2px;
+    background: var(--surface); cursor: pointer;
+    appearance: none; outline: none; border: none; accent-color: var(--accent);
+  }
+  /* Playlist */
+  .playlist {
+    flex: 1; background: var(--card); border: 1px solid var(--border);
+    border-radius: 24px; padding: 1.5rem;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    max-height: 540px; display: flex; flex-direction: column;
+  }
+  .playlist-header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 0.8rem;
+  }
+  .playlist h3 { font-size: 0.9rem; color: var(--muted); letter-spacing: 2px; text-transform: uppercase; }
+  .lang-filters { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
+  .filter-btn {
+    font-size: 0.7rem; padding: 0.2rem 0.6rem; border-radius: 20px; border: 1px solid var(--border);
+    background: transparent; color: var(--muted); cursor: pointer; transition: all 0.2s;
+  }
+  .filter-btn:hover, .filter-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .playlist-items { overflow-y: auto; flex: 1; }
+  .playlist-items::-webkit-scrollbar { width: 4px; }
+  .playlist-items::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 2px; }
+  .pl-item {
+    display: flex; align-items: center; gap: 0.8rem;
+    padding: 0.6rem 0.8rem; border-radius: 10px;
+    cursor: pointer; transition: background 0.2s; margin-bottom: 0.2rem;
+  }
+  .pl-item:hover { background: rgba(99,102,241,0.1); }
+  .pl-item.active { background: rgba(99,102,241,0.18); }
+  .pl-num { font-size: 0.75rem; color: var(--muted); width: 18px; text-align: center; }
+  .pl-emoji { font-size: 1.2rem; }
+  .pl-info { flex: 1; min-width: 0; }
+  .pl-name {
+    font-size: 0.85rem; font-weight: 500;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .pl-artist { font-size: 0.72rem; color: var(--muted); }
+  .pl-item.active .pl-num, .pl-item.active .pl-name { color: var(--accent); }
+  .autoplay-row {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 0.8rem; padding-top: 0.8rem;
+    border-top: 1px solid var(--border); font-size: 0.82rem; color: var(--muted);
+  }
+  .toggle { position: relative; width: 40px; height: 22px; }
+  .toggle input { display: none; }
+  .toggle-slider {
+    position: absolute; inset: 0; background: var(--surface);
+    border-radius: 22px; cursor: pointer; transition: 0.3s;
+  }
+  .toggle-slider::before {
+    content: ''; position: absolute; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; top: 3px; left: 3px; transition: 0.3s;
+  }
+  .toggle input:checked + .toggle-slider { background: var(--accent); }
+  .toggle input:checked + .toggle-slider::before { transform: translateX(18px); }
+  @media (max-width: 680px) {
+    .container { flex-direction: column; align-items: center; }
+    .player { width: 100%; }
+    .playlist { width: 100%; max-height: 320px; }
+  }
+
+  /* Lyrics panel */
+  .lyrics-panel {
+    position: absolute; inset: 0; z-index: 10;
+    background: rgba(13,13,26,0.97); border-radius: 24px;
+    display: none; flex-direction: column;
+    padding: 1.2rem 1rem;
+  }
+  .lyrics-panel.open { display: flex; }
+  .lyrics-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 1rem;
+  }
+  .lyrics-header span { font-size: 0.8rem; color: var(--accent); letter-spacing: 2px; text-transform: uppercase; }
+  .lyrics-close {
+    background: none; border: none; color: var(--muted);
+    font-size: 1.2rem; cursor: pointer; transition: color 0.2s;
+  }
+  .lyrics-close:hover { color: var(--text); }
+  .lyrics-scroll { overflow-y: auto; flex: 1; padding: 0.5rem 0; }
+  .lyrics-scroll::-webkit-scrollbar { width: 3px; }
+  .lyrics-scroll::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 2px; }
+  .lyric-line {
+    font-size: 0.92rem; color: var(--muted); padding: 0.5rem 0.8rem;
+    border-radius: 8px; margin-bottom: 0.3rem; transition: all 0.4s;
+    line-height: 1.5; cursor: default;
+  }
+  .lyric-line.active {
+    color: #fff; font-size: 1rem; font-weight: 600;
+    background: rgba(99,102,241,0.18);
+    border-left: 3px solid var(--accent);
+    padding-left: 1rem;
+    text-shadow: 0 0 20px rgba(99,102,241,0.6);
+  }
+  .lyric-line.past { color: rgba(148,163,184,0.4); }
+</style>
+</head>
+<body>
+<canvas id="bgCanvas"></canvas>
+<div class="container">
+  <!-- Player -->
+  <div class="player">
+    <div class="art-wrap" id="artWrap">
+      <canvas id="vizCanvas"></canvas>
+      <div class="album-bg" id="albumBg"></div>
+      <div class="vinyl-ring" id="vinylRing"></div>
+      <div class="album-emoji" id="artEmoji">&#127925;</div>
+      <div class="art-overlay" id="artOverlay" style="background:transparent;"></div>
+      <div class="disc" id="disc"></div>
+      <iframe id="ytFrame" style="display:none;position:absolute;inset:0;width:100%;height:100%;border:none;border-radius:16px;z-index:5;" allow="autoplay; encrypted-media" allowfullscreen></iframe>
+      <!-- Lyrics panel inside art-wrap -->
+      <div class="lyrics-panel" id="lyricsPanel">
+        <div class="lyrics-header">
+          <span>&#127908; Lyrics</span>
+          <button class="lyrics-close" onclick="toggleLyrics()">&#10005;</button>
+        </div>
+        <div class="lyrics-scroll" id="lyricsScroll"></div>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:center;gap:0.6rem;margin-bottom:0.8rem;">
+      <button onclick="toggleYT()" id="ytToggleBtn" style="background:rgba(99,102,241,0.15);border:1px solid rgba(99,102,241,0.3);color:#818cf8;padding:0.3rem 0.9rem;border-radius:20px;cursor:pointer;font-size:0.75rem;">&#9654; YouTube</button>
+      <button onclick="toggleLyrics()" id="lyricsBtn" style="background:rgba(168,85,247,0.15);border:1px solid rgba(168,85,247,0.3);color:#c084fc;padding:0.3rem 0.9rem;border-radius:20px;cursor:pointer;font-size:0.75rem;">&#127908; Lyrics</button>
+    </div>
+    <div class="song-info">
+      <div class="song-title" id="songTitle">Select a song</div>
+      <div class="song-artist" id="songArtist">&#8212;</div>
+    </div>
+    <div class="progress-wrap">
+      <input type="range" class="progress-bar" id="progressBar" value="0" min="0" max="100" step="0.1">
+    </div>
+    <div class="time-row">
+      <span id="currentTime">0:00</span>
+      <span id="duration">0:00</span>
+    </div>
+    <div class="controls">
+      <button class="ctrl-btn" id="shuffleBtn" title="Shuffle" onclick="toggleShuffle()">&#128256;</button>
+      <button class="ctrl-btn" title="Previous" onclick="prevSong()">&#9198;</button>
+      <button class="play-btn" id="playBtn" onclick="togglePlay()">&#9654;</button>
+      <button class="ctrl-btn" title="Next" onclick="nextSong()">&#9197;</button>
+      <button class="ctrl-btn" id="repeatBtn" title="Repeat" onclick="toggleRepeat()">&#128257;</button>
+    </div>
+    <div class="volume-row">
+      <span class="vol-icon" id="volIcon" onclick="toggleMute()">&#128266;</span>
+      <input type="range" class="volume-bar" id="volumeBar" value="80" min="0" max="100">
+    </div>
+  </div>
+
+  <!-- Playlist -->
+  <div class="playlist">
+    <div class="playlist-header">
+      <h3>&#127911; Playlist</h3>
+    </div>
+    <div class="lang-filters">
+      <button class="filter-btn active" onclick="filterLang('all', this)">All</button>
+      <button class="filter-btn" onclick="filterLang('te', this)">Telugu</button>
+      <button class="filter-btn" onclick="filterLang('hi', this)">Hindi</button>
+      <button class="filter-btn" onclick="filterLang('ta', this)">Tamil</button>
+      <button class="filter-btn" onclick="filterLang('en', this)">English</button>
+    </div>
+    <div class="playlist-items" id="playlistItems"></div>
+    <div class="autoplay-row">
+      <span>Autoplay</span>
+      <label class="toggle">
+        <input type="checkbox" id="autoplayToggle" checked>
+        <div class="toggle-slider"></div>
+      </label>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Lyrics data: [{t: seconds, l: "line text"}, ...]
+  const lyricsDB = {
+    0:  [{t:0,l:"♪ Instrumental intro..."},{t:8,l:"Samajavaragamana... nee roopame"},{t:16,l:"Kanulara chusedi nee roopame"},{t:24,l:"Manasara koredi nee roopame"},{t:32,l:"Samajavaragamana..."},{t:40,l:"Nee chupule naa pranam"},{t:48,l:"Nee navvule naa swasam"},{t:56,l:"Nee maatale naa geethame"},{t:64,l:"Samajavaragamana..."}],
+    1:  [{t:0,l:"♪ Intro..."},{t:6,l:"Buttabomma buttabomma"},{t:12,l:"Nee roopame oka bomma"},{t:18,l:"Nee navvule puvvulaa"},{t:24,l:"Nee kanulu challaga"},{t:30,l:"Buttabomma buttabomma"},{t:36,l:"Nee maatale paatala"},{t:42,l:"Nee chupule vennela"},{t:48,l:"Buttabomma..."}],
+    2:  [{t:0,l:"♪ Beat drop..."},{t:5,l:"Naatu naatu naatu naatu"},{t:10,l:"Naatu naatu naatu naatu"},{t:15,l:"Kommu vesthe kommey"},{t:20,l:"Naatu naatu naatu"},{t:25,l:"Adugey adugey adugey"},{t:30,l:"Naatu naatu naatu naatu"},{t:35,l:"Naatu naatu..."}],
+    3:  [{t:0,l:"♪ Srivalli..."},{t:7,l:"Srivalli... nee kosam"},{t:14,l:"Nee kosam nenu vachanu"},{t:21,l:"Nee prema naa pranam"},{t:28,l:"Srivalli srivalli"},{t:35,l:"Nee kanulu chusanu"},{t:42,l:"Nee navvu vinanu"},{t:49,l:"Srivalli..."}],
+    4:  [{t:0,l:"♪ Oo antava..."},{t:6,l:"Oo antava mava oo antava"},{t:12,l:"Nee chupulu naa guunde daatave"},{t:18,l:"Oo antava mava"},{t:24,l:"Nee navvulu naa manasu daatave"},{t:30,l:"Oo antava..."},{t:36,l:"Nee roopame oka bomma"},{t:42,l:"Oo antava mava..."}],
+    5:  [{t:0,l:"♪ Ramuloo ramulaa..."},{t:5,l:"Ramuloo ramulaa"},{t:10,l:"Nee kosam nenu vachanu"},{t:15,l:"Ramuloo ramulaa"},{t:20,l:"Nee prema naa pranam"},{t:25,l:"Ramuloo ramulaa..."},{t:30,l:"Nee kanulu chusanu"},{t:35,l:"Ramuloo ramulaa..."}],
+    6:  [{t:0,l:"♪ Inkem inkem..."},{t:8,l:"Inkem inkem inkem kaavaali"},{t:16,l:"Nee roopame kaavaali"},{t:24,l:"Inkem inkem kaavaali"},{t:32,l:"Nee prema kaavaali"},{t:40,l:"Inkem inkem..."},{t:48,l:"Nee navvu kaavaali"},{t:56,l:"Inkem inkem inkem kaavaali..."}],
+    7:  [{t:0,l:"♪ Vaathi coming..."},{t:5,l:"Vaathi coming vaathi coming"},{t:10,l:"Nee kosam nenu vachanu"},{t:15,l:"Vaathi coming..."},{t:20,l:"Nee prema naa pranam"},{t:25,l:"Vaathi coming vaathi"},{t:30,l:"Nee kanulu chusanu"},{t:35,l:"Vaathi coming..."}],
+    8:  [{t:0,l:"♪ Nuvvu nuvvu..."},{t:7,l:"Nuvvu nuvvu nuvvu"},{t:14,l:"Nee roopame oka bomma"},{t:21,l:"Nuvvu nuvvu..."},{t:28,l:"Nee navvule puvvulaa"},{t:35,l:"Nuvvu nuvvu nuvvu"},{t:42,l:"Nee kanulu challaga"},{t:49,l:"Nuvvu nuvvu..."}],
+    9:  [{t:0,l:"♪ Remix beat..."},{t:5,l:"Butta bomma butta bomma"},{t:10,l:"Remix version"},{t:15,l:"Butta bomma..."},{t:20,l:"Nee roopame oka bomma"},{t:25,l:"Butta bomma butta bomma"},{t:30,l:"Remix drop..."},{t:35,l:"Butta bomma..."}],
+    10: [{t:0,l:"♪ Kesariya..."},{t:7,l:"Kesariya tera ishq hai piya"},{t:14,l:"Kesariya tera ishq hai piya"},{t:21,l:"Main tenu samjhawan ki"},{t:28,l:"Kesariya..."},{t:35,l:"Tera ishq hai piya"},{t:42,l:"Kesariya tera ishq"},{t:49,l:"Kesariya..."}],
+    11: [{t:0,l:"♪ Tum hi ho..."},{t:8,l:"Tum hi ho... aashiqui"},{t:16,l:"Ab tum hi ho... meri zindagi"},{t:24,l:"Tum hi ho..."},{t:32,l:"Kuch aur nahi"},{t:40,l:"Tum hi ho..."},{t:48,l:"Meri zindagi tum hi ho"},{t:56,l:"Tum hi ho..."}],
+    12: [{t:0,l:"♪ Raataan lambiyan..."},{t:6,l:"Raataan lambiyan... teriyan"},{t:12,l:"Main jaagdi rahi"},{t:18,l:"Raataan lambiyan..."},{t:24,l:"Teriyan raataan"},{t:30,l:"Main jaagdi rahi tenu sochke"},{t:36,l:"Raataan lambiyan..."},{t:42,l:"Teriyan raataan lambiyan..."}],
+    13: [{t:0,l:"♪ Apna bana le..."},{t:7,l:"Apna bana le... mujhe"},{t:14,l:"Apna bana le baba"},{t:21,l:"Apna bana le..."},{t:28,l:"Mujhe apna bana le"},{t:35,l:"Apna bana le baba"},{t:42,l:"Apna bana le..."},{t:49,l:"Mujhe apna bana le..."}],
+    14: [{t:0,l:"♪ Hawayein..."},{t:8,l:"Hawayein... teri hawayein"},{t:16,l:"Mujhe le jaayein"},{t:24,l:"Hawayein..."},{t:32,l:"Teri hawayein"},{t:40,l:"Mujhe le jaayein kahin"},{t:48,l:"Hawayein teri hawayein"},{t:56,l:"Hawayein..."}],
+    15: [{t:0,l:"♪ Channa mereya..."},{t:7,l:"Channa mereya... mereya"},{t:14,l:"Channa mereya mereya"},{t:21,l:"Tenu main pyaar karda"},{t:28,l:"Channa mereya..."},{t:35,l:"Mereya mereya"},{t:42,l:"Tenu main pyaar karda"},{t:49,l:"Channa mereya..."}],
+    16: [{t:0,l:"♪ Tera ban jaunga..."},{t:7,l:"Tera ban jaunga"},{t:14,l:"Main tera ban jaunga"},{t:21,l:"Tera ban jaunga..."},{t:28,l:"Tujhe apna bana lunga"},{t:35,l:"Tera ban jaunga"},{t:42,l:"Main tera ban jaunga"},{t:49,l:"Tera ban jaunga..."}],
+    17: [{t:0,l:"♪ Dil diyan gallan..."},{t:7,l:"Dil diyan gallan"},{t:14,l:"Tenu dil diyan gallan"},{t:21,l:"Dil diyan gallan..."},{t:28,l:"Sunaaun main"},{t:35,l:"Dil diyan gallan"},{t:42,l:"Tenu dil diyan gallan"},{t:49,l:"Dil diyan gallan..."}],
+    18: [{t:0,l:"♪ Ik vaari aa..."},{t:7,l:"Ik vaari aa... aa ja"},{t:14,l:"Ik vaari aa"},{t:21,l:"Ik vaari aa..."},{t:28,l:"Aa ja mere paas"},{t:35,l:"Ik vaari aa"},{t:42,l:"Aa ja mere paas aa"},{t:49,l:"Ik vaari aa..."}],
+    19: [{t:0,l:"♪ Kahani..."},{t:7,l:"Kahani... teri meri"},{t:14,l:"Teri meri kahani"},{t:21,l:"Kahani..."},{t:28,l:"Teri meri"},{t:35,l:"Kahani teri meri"},{t:42,l:"Teri meri kahani"},{t:49,l:"Kahani..."}],
+    20: [{t:0,l:"♪ Kannaana kanney..."},{t:7,l:"Kannaana kanney"},{t:14,l:"Nee kannaana kanney"},{t:21,l:"Kannaana kanney..."},{t:28,l:"Nee kannaana"},{t:35,l:"Kannaana kanney"},{t:42,l:"Nee kannaana kanney"},{t:49,l:"Kannaana kanney..."}],
+    21: [{t:0,l:"♪ Rowdy baby..."},{t:5,l:"Rowdy baby rowdy baby"},{t:10,l:"Nee rowdy baby"},{t:15,l:"Rowdy baby..."},{t:20,l:"Nee rowdy baby"},{t:25,l:"Rowdy baby rowdy baby"},{t:30,l:"Nee rowdy baby"},{t:35,l:"Rowdy baby..."}],
+    22: [{t:0,l:"♪ Enjoy enjaami..."},{t:6,l:"Enjoy enjaami"},{t:12,l:"Nee enjoy enjaami"},{t:18,l:"Enjoy enjaami..."},{t:24,l:"Nee enjoy"},{t:30,l:"Enjoy enjaami"},{t:36,l:"Nee enjoy enjaami"},{t:42,l:"Enjoy enjaami..."}],
+    23: [{t:0,l:"♪ Kaavaalaa..."},{t:6,l:"Kaavaalaa kaavaalaa"},{t:12,l:"Nee kaavaalaa"},{t:18,l:"Kaavaalaa..."},{t:24,l:"Nee kaavaalaa"},{t:30,l:"Kaavaalaa kaavaalaa"},{t:36,l:"Nee kaavaalaa"},{t:42,l:"Kaavaalaa..."}],
+    24: [{t:0,l:"♪ Arabic kuthu..."},{t:5,l:"Arabic kuthu arabic kuthu"},{t:10,l:"Nee arabic kuthu"},{t:15,l:"Arabic kuthu..."},{t:20,l:"Nee arabic"},{t:25,l:"Arabic kuthu arabic"},{t:30,l:"Nee arabic kuthu"},{t:35,l:"Arabic kuthu..."}],
+    25: [{t:0,l:"♪ Vaa vaathi..."},{t:6,l:"Vaa vaathi vaa vaathi"},{t:12,l:"Nee vaa vaathi"},{t:18,l:"Vaa vaathi..."},{t:24,l:"Nee vaa"},{t:30,l:"Vaa vaathi vaa vaathi"},{t:36,l:"Nee vaa vaathi"},{t:42,l:"Vaa vaathi..."}],
+    26: [{t:0,l:"♪ Kanave kanave..."},{t:7,l:"Kanave kanave"},{t:14,l:"Nee kanave kanave"},{t:21,l:"Kanave kanave..."},{t:28,l:"Nee kanave"},{t:35,l:"Kanave kanave"},{t:42,l:"Nee kanave kanave"},{t:49,l:"Kanave kanave..."}],
+    27: [{t:0,l:"♪ Munbe vaa..."},{t:7,l:"Munbe vaa en anbe vaa"},{t:14,l:"Nee munbe vaa"},{t:21,l:"Munbe vaa..."},{t:28,l:"En anbe vaa"},{t:35,l:"Munbe vaa en anbe"},{t:42,l:"Nee munbe vaa"},{t:49,l:"Munbe vaa..."}],
+    28: [{t:0,l:"♪ Uyire..."},{t:7,l:"Uyire uyire"},{t:14,l:"Nee uyire uyire"},{t:21,l:"Uyire..."},{t:28,l:"Nee uyire"},{t:35,l:"Uyire uyire"},{t:42,l:"Nee uyire uyire"},{t:49,l:"Uyire..."}],
+    29: [{t:0,l:"♪ Nenjukkul peidhidum..."},{t:7,l:"Nenjukkul peidhidum"},{t:14,l:"Nee nenjukkul"},{t:21,l:"Nenjukkul peidhidum..."},{t:28,l:"Nee nenjukkul"},{t:35,l:"Nenjukkul peidhidum"},{t:42,l:"Nee nenjukkul peidhidum"},{t:49,l:"Nenjukkul..."}],
+    30: [{t:0,l:"♪ Blinding lights..."},{t:5,l:"I've been running through the night"},{t:10,l:"And I need you now"},{t:15,l:"I can't sleep until I feel your touch"},{t:20,l:"I said ooh I'm blinded by the lights"},{t:25,l:"No I can't sleep until I feel your touch"},{t:30,l:"Blinding lights..."},{t:35,l:"I'm running through the night"}],
+    31: [{t:0,l:"♪ Shape of you..."},{t:5,l:"The club isn't the best place to find a lover"},{t:10,l:"So the bar is where I go"},{t:15,l:"Me and my friends at the table doing shots"},{t:20,l:"I'm in love with the shape of you"},{t:25,l:"We push and pull like a magnet do"},{t:30,l:"Although my heart is falling too"},{t:35,l:"I'm in love with your body..."}],
+    32: [{t:0,l:"♪ Stay..."},{t:6,l:"I do the same thing I told you that I never would"},{t:12,l:"I told you I'd change even when I knew I never could"},{t:18,l:"I know that I can't find nobody else as good as you"},{t:24,l:"I need you to stay... need you to stay"},{t:30,l:"Stay..."},{t:36,l:"I need you to stay"},{t:42,l:"Stay..."}],
+    33: [{t:0,l:"♪ As it was..."},{t:6,l:"Holdin' me back"},{t:12,l:"Gravity's holdin' me back"},{t:18,l:"In this world it's just us"},{t:24,l:"You know it's not the same as it was"},{t:30,l:"As it was..."},{t:36,l:"In this world it's just us"},{t:42,l:"As it was..."}],
+    34: [{t:0,l:"♪ Levitating..."},{t:5,l:"I got you moonlight"},{t:10,l:"You're my starlight"},{t:15,l:"I need you all night"},{t:20,l:"Come on dance with me"},{t:25,l:"I'm levitating..."},{t:30,l:"You can fly away with me tonight"},{t:35,l:"Levitating..."}],
+    35: [{t:0,l:"♪ Bad guy..."},{t:5,l:"White shirt now red"},{t:10,l:"My bloody nose"},{t:15,l:"Sleeping, you're on your tippy toes"},{t:20,l:"I'm the bad guy... duh"},{t:25,l:"I'm the bad guy"},{t:30,l:"Duh..."},{t:35,l:"I'm the bad guy..."}],
+    36: [{t:0,l:"♪ Dynamite..."},{t:5,l:"Cause I, I, I'm in the stars tonight"},{t:10,l:"So watch me bring the fire"},{t:15,l:"Set the night alight"},{t:20,l:"Shining through the city with a little funk and soul"},{t:25,l:"So I'ma light it up like dynamite"},{t:30,l:"Dynamite..."},{t:35,l:"Light it up like dynamite..."}],
+    37: [{t:0,l:"♪ Watermelon sugar..."},{t:5,l:"Tastes like strawberries"},{t:10,l:"On a summer evening"},{t:15,l:"And it sounds just like a song"},{t:20,l:"I want more berries"},{t:25,l:"And that summer feeling"},{t:30,l:"Watermelon sugar high"},{t:35,l:"Watermelon sugar..."}],
+    38: [{t:0,l:"♪ Heat waves..."},{t:6,l:"Sometimes all I think about is you"},{t:12,l:"Late nights in the middle of June"},{t:18,l:"Heat waves been faking me out"},{t:24,l:"Can't make you happier now"},{t:30,l:"Heat waves..."},{t:36,l:"Faking me out"},{t:42,l:"Heat waves..."}],
+    39: [{t:0,l:"♪ Peaches..."},{t:5,l:"I got my peaches out in Georgia"},{t:10,l:"I got my weed from California"},{t:15,l:"I took my chick up to the North"},{t:20,l:"I beg your pardon"},{t:25,l:"Peaches..."},{t:30,l:"I got my peaches out in Georgia"},{t:35,l:"Peaches..."}],
+  };
+
+  // Album cover gradients per song
+  const coverGradients = [
+    "linear-gradient(135deg,#667eea,#764ba2)",
+    "linear-gradient(135deg,#f093fb,#f5576c)",
+    "linear-gradient(135deg,#4facfe,#00f2fe)",
+    "linear-gradient(135deg,#43e97b,#38f9d7)",
+    "linear-gradient(135deg,#fa709a,#fee140)",
+    "linear-gradient(135deg,#a18cd1,#fbc2eb)",
+    "linear-gradient(135deg,#ffecd2,#fcb69f)",
+    "linear-gradient(135deg,#ff9a9e,#fecfef)",
+    "linear-gradient(135deg,#a1c4fd,#c2e9fb)",
+    "linear-gradient(135deg,#d4fc79,#96e6a1)",
+    "linear-gradient(135deg,#f6d365,#fda085)",
+    "linear-gradient(135deg,#89f7fe,#66a6ff)",
+    "linear-gradient(135deg,#fddb92,#d1fdff)",
+    "linear-gradient(135deg,#96fbc4,#f9f586)",
+    "linear-gradient(135deg,#e0c3fc,#8ec5fc)",
+    "linear-gradient(135deg,#f5f7fa,#c3cfe2)",
+    "linear-gradient(135deg,#fbc2eb,#a6c1ee)",
+    "linear-gradient(135deg,#fdcbf1,#e6dee9)",
+    "linear-gradient(135deg,#a8edea,#fed6e3)",
+    "linear-gradient(135deg,#d299c2,#fef9d7)",
+    "linear-gradient(135deg,#0ba360,#3cba92)",
+    "linear-gradient(135deg,#ee0979,#ff6a00)",
+    "linear-gradient(135deg,#00b09b,#96c93d)",
+    "linear-gradient(135deg,#f7971e,#ffd200)",
+    "linear-gradient(135deg,#4e54c8,#8f94fb)",
+    "linear-gradient(135deg,#11998e,#38ef7d)",
+    "linear-gradient(135deg,#c94b4b,#4b134f)",
+    "linear-gradient(135deg,#360033,#0b8793)",
+    "linear-gradient(135deg,#1a1a2e,#16213e)",
+    "linear-gradient(135deg,#2c3e50,#4ca1af)",
+    "linear-gradient(135deg,#373b44,#4286f4)",
+    "linear-gradient(135deg,#6a3093,#a044ff)",
+    "linear-gradient(135deg,#1d976c,#93f9b9)",
+    "linear-gradient(135deg,#de6262,#ffb88c)",
+    "linear-gradient(135deg,#06beb6,#48b1bf)",
+    "linear-gradient(135deg,#e96c5a,#f7b733)",
+    "linear-gradient(135deg,#7f00ff,#e100ff)",
+    "linear-gradient(135deg,#00c6ff,#0072ff)",
+    "linear-gradient(135deg,#f953c6,#b91d73)",
+    "linear-gradient(135deg,#56ab2f,#a8e063)",
+  ];
+
+  const songs = [
+    // Telugu (10)
+    { title:"Samajavaragamana", artist:"Sid Sriram",           emoji:"&#127800;", lang:"te", yt:"https://www.youtube.com/embed/SXn_blFMGo4?autoplay=1" },
+    { title:"Buttabomma",       artist:"Armaan Malik",          emoji:"&#128155;", lang:"te", yt:"https://www.youtube.com/embed/Iy_EGBnMgIE?autoplay=1" },
+    { title:"Naatu Naatu",      artist:"Rahul Sipligunj",       emoji:"&#129345;", lang:"te", yt:"https://www.youtube.com/embed/OsU0CGZoV8E?autoplay=1" },
+    { title:"Srivalli",         artist:"Sid Sriram",            emoji:"&#127826;", lang:"te", yt:"https://www.youtube.com/embed/1qnV55LUFVM?autoplay=1" },
+    { title:"Oo Antava",        artist:"Indravathi Chauhan",    emoji:"&#128293;", lang:"te", yt:"https://www.youtube.com/embed/MYkMnMhV5ek?autoplay=1" },
+    { title:"Ramuloo Ramulaa",  artist:"Anurag Kulkarni",       emoji:"&#127882;", lang:"te", yt:"https://www.youtube.com/embed/Iy_EGBnMgIE?autoplay=1" },
+    { title:"Inkem Inkem",      artist:"Sid Sriram",            emoji:"&#127769;", lang:"te", yt:"https://www.youtube.com/embed/SXn_blFMGo4?autoplay=1" },
+    { title:"Vaathi Coming",    artist:"Anirudh Ravichander",   emoji:"&#9889;",   lang:"te", yt:"https://www.youtube.com/embed/1qnV55LUFVM?autoplay=1" },
+    { title:"Nuvvu Nuvvu",      artist:"Karthik",               emoji:"&#10024;",  lang:"te", yt:"https://www.youtube.com/embed/OsU0CGZoV8E?autoplay=1" },
+    { title:"Butta Bomma Remix",artist:"DJ Remix",              emoji:"&#127911;", lang:"te", yt:"https://www.youtube.com/embed/Iy_EGBnMgIE?autoplay=1" },
+    // Hindi (10)
+    { title:"Kesariya",         artist:"Arijit Singh",          emoji:"&#129505;", lang:"hi", yt:"https://www.youtube.com/embed/BddP6PYo2gs?autoplay=1" },
+    { title:"Tum Hi Ho",        artist:"Arijit Singh",          emoji:"&#10084;",  lang:"hi", yt:"https://www.youtube.com/embed/Umqb9KENgmk?autoplay=1" },
+    { title:"Raataan Lambiyan", artist:"Jubin Nautiyal",        emoji:"&#127747;", lang:"hi", yt:"https://www.youtube.com/embed/oFf2sOBBBaI?autoplay=1" },
+    { title:"Apna Bana Le",     artist:"Arijit Singh",          emoji:"&#127801;", lang:"hi", yt:"https://www.youtube.com/embed/BddP6PYo2gs?autoplay=1" },
+    { title:"Hawayein",         artist:"Arijit Singh",          emoji:"&#127807;", lang:"hi", yt:"https://www.youtube.com/embed/cGGNHpQBZu8?autoplay=1" },
+    { title:"Channa Mereya",    artist:"Arijit Singh",          emoji:"&#127754;", lang:"hi", yt:"https://www.youtube.com/embed/zaRpAkHAbgw?autoplay=1" },
+    { title:"Tera Ban Jaunga",  artist:"Akhil Sachdeva",        emoji:"&#128156;", lang:"hi", yt:"https://www.youtube.com/embed/Umqb9KENgmk?autoplay=1" },
+    { title:"Dil Diyan Gallan", artist:"Atif Aslam",            emoji:"&#128153;", lang:"hi", yt:"https://www.youtube.com/embed/oFf2sOBBBaI?autoplay=1" },
+    { title:"Ik Vaari Aa",      artist:"Arijit Singh",          emoji:"&#128154;", lang:"hi", yt:"https://www.youtube.com/embed/cGGNHpQBZu8?autoplay=1" },
+    { title:"Kahani",           artist:"Mohit Chauhan",         emoji:"&#128214;", lang:"hi", yt:"https://www.youtube.com/embed/zaRpAkHAbgw?autoplay=1" },
+    // Tamil (10)
+    { title:"Kannaana Kanney",  artist:"D. Imman",              emoji:"&#127775;", lang:"ta", yt:"https://www.youtube.com/embed/MYkMnMhV5ek?autoplay=1" },
+    { title:"Rowdy Baby",       artist:"Dhanush",               emoji:"&#128131;", lang:"ta", yt:"https://www.youtube.com/embed/1qnV55LUFVM?autoplay=1" },
+    { title:"Enjoy Enjaami",    artist:"Dhee & Arivu",          emoji:"&#127807;", lang:"ta", yt:"https://www.youtube.com/embed/OsU0CGZoV8E?autoplay=1" },
+    { title:"Kaavaalaa",        artist:"Anirudh Ravichander",   emoji:"&#127917;", lang:"ta", yt:"https://www.youtube.com/embed/SXn_blFMGo4?autoplay=1" },
+    { title:"Arabic Kuthu",     artist:"Anirudh Ravichander",   emoji:"&#127914;", lang:"ta", yt:"https://www.youtube.com/embed/Iy_EGBnMgIE?autoplay=1" },
+    { title:"Vaa Vaathi",       artist:"Anirudh Ravichander",   emoji:"&#127942;", lang:"ta", yt:"https://www.youtube.com/embed/MYkMnMhV5ek?autoplay=1" },
+    { title:"Kanave Kanave",    artist:"Sid Sriram",            emoji:"&#127756;", lang:"ta", yt:"https://www.youtube.com/embed/1qnV55LUFVM?autoplay=1" },
+    { title:"Munbe Vaa",        artist:"A.R. Rahman",           emoji:"&#127749;", lang:"ta", yt:"https://www.youtube.com/embed/OsU0CGZoV8E?autoplay=1" },
+    { title:"Uyire",            artist:"A.R. Rahman",           emoji:"&#127926;", lang:"ta", yt:"https://www.youtube.com/embed/SXn_blFMGo4?autoplay=1" },
+    { title:"Nenjukkul Peidhidum",artist:"Harris Jayaraj",     emoji:"&#127783;", lang:"ta", yt:"https://www.youtube.com/embed/Iy_EGBnMgIE?autoplay=1" },
+    // English (10)
+    { title:"Blinding Lights",  artist:"The Weeknd",            emoji:"&#128161;", lang:"en", yt:"https://www.youtube.com/embed/4NRXx6U8ABQ?autoplay=1" },
+    { title:"Shape of You",     artist:"Ed Sheeran",            emoji:"&#127928;", lang:"en", yt:"https://www.youtube.com/embed/JGwWNGJdvx8?autoplay=1" },
+    { title:"Stay",             artist:"Justin Bieber",         emoji:"&#127776;", lang:"en", yt:"https://www.youtube.com/embed/oxedPFpFMlk?autoplay=1" },
+    { title:"As It Was",        artist:"Harry Styles",          emoji:"&#127744;", lang:"en", yt:"https://www.youtube.com/embed/H5v3kku4y6Q?autoplay=1" },
+    { title:"Levitating",       artist:"Dua Lipa",              emoji:"&#129680;", lang:"en", yt:"https://www.youtube.com/embed/TlV5bewpuoA?autoplay=1" },
+    { title:"Bad Guy",          artist:"Billie Eilish",         emoji:"&#128420;", lang:"en", yt:"https://www.youtube.com/embed/DyDfgMOUjCI?autoplay=1" },
+    { title:"Dynamite",         artist:"BTS",                   emoji:"&#128165;", lang:"en", yt:"https://www.youtube.com/embed/gdZLi9oWNZg?autoplay=1" },
+    { title:"Watermelon Sugar", artist:"Harry Styles",          emoji:"&#127817;", lang:"en", yt:"https://www.youtube.com/embed/E07s5ZYygMg?autoplay=1" },
+    { title:"Heat Waves",       artist:"Glass Animals",         emoji:"&#127754;", lang:"en", yt:"https://www.youtube.com/embed/mRD0-GxqHVo?autoplay=1" },
+    { title:"Peaches",          artist:"Justin Bieber",         emoji:"&#127825;", lang:"en", yt:"https://www.youtube.com/embed/peUbWZBEDQA?autoplay=1" },
+  ];
+
+  let current = 0, isPlaying = false, isShuffle = false, isRepeat = false, isMuted = false;
+  let currentFilter = 'all', ytMode = false;
+  const audio = new Audio();
+  audio.volume = 0.8;
+  // demo audio fallback for progress bar simulation
+  const demoSrcs = Array.from({length:16},(_,i)=>`https://www.soundhelix.com/examples/mp3/SoundHelix-Song-${i+1}.mp3`);
+
+  const langLabel = { te:"Telugu", hi:"Hindi", ta:"Tamil", en:"English" };
+
+  function toggleYT() {
+    ytMode = !ytMode;
+    const frame = document.getElementById("ytFrame");
+    const overlay = document.getElementById("artOverlay");
+    const btn = document.getElementById("ytToggleBtn");
+    if (ytMode) {
+      frame.src = songs[current].yt;
+      frame.style.display = "block";
+      overlay.style.display = "none";
+      btn.innerHTML = "&#9654; YouTube";
+      audio.pause(); setPlaying(false);
+    } else {
+      frame.src = "";
+      frame.style.display = "none";
+      overlay.style.display = "flex";
+      btn.innerHTML = "&#9654; YouTube";
+    }
+  }
+
+  function buildPlaylist(filter) {
+    const container = document.getElementById("playlistItems");
+    container.innerHTML = "";
+    songs.forEach((s, i) => {
+      if (filter !== 'all' && s.lang !== filter) return;
+      const item = document.createElement("div");
+      item.className = "pl-item" + (i === current ? " active" : "");
+      item.id = "pl-" + i;
+      item.innerHTML =
+        '<span class="pl-num">' + (i + 1) + '</span>' +
+        '<span class="pl-emoji">' + s.emoji + '</span>' +
+        '<div class="pl-info">' +
+          '<div class="pl-name">' + s.title +
+            '<span class="lang-badge lang-' + s.lang + '">' + langLabel[s.lang] + '</span>' +
+          '</div>' +
+          '<div class="pl-artist">' + s.artist + '</div>' +
+        '</div>';
+      item.onclick = () => loadSong(i, true);
+      container.appendChild(item);
+    });
+  }
+
+  function filterLang(lang, btn) {
+    currentFilter = lang;
+    document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    buildPlaylist(lang);
+  }
+
+  function loadSong(index, play) {
+    current = index;
+    const s = songs[current];
+    audio.src = demoSrcs[current % demoSrcs.length];
+    const frame = document.getElementById("ytFrame");
+    if (ytMode) { frame.src = s.yt; }
+
+    // Album cover
+    document.getElementById("albumBg").style.background = coverGradients[current % coverGradients.length];
+    document.getElementById("artEmoji").innerHTML = s.emoji;
+
+    document.getElementById("songTitle").innerHTML =
+      s.title + ' <span class="lang-badge lang-' + s.lang + '">' + langLabel[s.lang] + '</span>';
+    document.getElementById("songArtist").textContent = s.artist;
+    document.getElementById("progressBar").value = 0;
+    document.getElementById("currentTime").textContent = "0:00";
+    document.getElementById("duration").textContent = "0:00";
+    document.querySelectorAll(".pl-item").forEach(el => el.classList.remove("active"));
+    const el = document.getElementById("pl-" + current);
+    if (el) { el.classList.add("active"); el.scrollIntoView({ block:"nearest", behavior:"smooth" }); }
+
+    // Load lyrics
+    loadLyrics(current);
+
+    if (play && !ytMode) { audio.play(); setPlaying(true); }
+    else if (!ytMode) setPlaying(false);
+  }
+
+  // ── Lyrics ──
+  let lyricsOpen = false;
+  function toggleLyrics() {
+    lyricsOpen = !lyricsOpen;
+    document.getElementById("lyricsPanel").classList.toggle("open", lyricsOpen);
+    document.getElementById("lyricsBtn").style.background = lyricsOpen
+      ? "rgba(168,85,247,0.4)" : "rgba(168,85,247,0.15)";
+  }
+
+  function loadLyrics(idx) {
+    const scroll = document.getElementById("lyricsScroll");
+    scroll.innerHTML = "";
+    const lines = lyricsDB[idx] || [{t:0,l:"Lyrics not available for this song."}];
+    lines.forEach((line, i) => {
+      const div = document.createElement("div");
+      div.className = "lyric-line";
+      div.id = "lyric-" + i;
+      div.textContent = line.l;
+      scroll.appendChild(div);
+    });
+  }
+
+  function syncLyrics(currentTime) {
+    const lines = lyricsDB[current];
+    if (!lines) return;
+    let activeIdx = 0;
+    for (let i = 0; i < lines.length; i++) {
+      if (currentTime >= lines[i].t) activeIdx = i;
+    }
+    lines.forEach((_, i) => {
+      const el = document.getElementById("lyric-" + i);
+      if (!el) return;
+      el.className = "lyric-line" + (i === activeIdx ? " active" : i < activeIdx ? " past" : "");
+    });
+    // auto-scroll active line into view
+    const activeEl = document.getElementById("lyric-" + activeIdx);
+    if (activeEl && lyricsOpen) activeEl.scrollIntoView({ block:"center", behavior:"smooth" });
+  }
+
+  function togglePlay() {
+    if (!audio.src) { loadSong(0, true); return; }
+    isPlaying ? audio.pause() : audio.play();
+    setPlaying(!isPlaying);
+  }
+
+  function setPlaying(state) {
+    isPlaying = state;
+    document.getElementById("playBtn").innerHTML = isPlaying ? "&#9646;&#9646;" : "&#9654;";
+    document.getElementById("disc").className = "disc" + (isPlaying ? " playing" : "");
+    document.getElementById("artEmoji").className = "album-emoji" + (isPlaying ? " playing" : "");
+    document.getElementById("vinylRing").className = "vinyl-ring" + (isPlaying ? " playing" : "");
+  }
+
+  function prevSong() { loadSong((current - 1 + songs.length) % songs.length, isPlaying); }
+
+  function nextSong() {
+    if (isShuffle) {
+      let r; do { r = Math.floor(Math.random() * songs.length); } while (r === current);
+      loadSong(r, isPlaying);
+    } else {
+      loadSong((current + 1) % songs.length, isPlaying);
+    }
+  }
+
+  function toggleShuffle() {
+    isShuffle = !isShuffle;
+    document.getElementById("shuffleBtn").classList.toggle("active", isShuffle);
+  }
+
+  function toggleRepeat() {
+    isRepeat = !isRepeat;
+    document.getElementById("repeatBtn").classList.toggle("active", isRepeat);
+  }
+
+  function toggleMute() {
+    isMuted = !isMuted;
+    audio.muted = isMuted;
+    document.getElementById("volIcon").innerHTML = isMuted ? "&#128263;" : "&#128266;";
+  }
+
+  audio.addEventListener("timeupdate", () => {
+    if (!audio.duration) return;
+    const pct = (audio.currentTime / audio.duration) * 100;
+    const bar = document.getElementById("progressBar");
+    bar.value = pct;
+    bar.style.background = `linear-gradient(90deg,#6366f1 ${pct}%,#1a1a2e ${pct}%)`;
+    document.getElementById("currentTime").textContent = fmt(audio.currentTime);
+    document.getElementById("duration").textContent    = fmt(audio.duration);
+    syncLyrics(audio.currentTime);
+  });
+
+  document.getElementById("progressBar").addEventListener("input", e => {
+    if (audio.duration) audio.currentTime = (e.target.value / 100) * audio.duration;
+  });
+
+  document.getElementById("volumeBar").addEventListener("input", e => {
+    audio.volume = e.target.value / 100;
+    document.getElementById("volIcon").innerHTML = e.target.value == 0 ? "&#128263;" : "&#128266;";
+  });
+
+  audio.addEventListener("ended", () => {
+    if (isRepeat) { audio.play(); return; }
+    if (document.getElementById("autoplayToggle").checked) nextSong();
+    else setPlaying(false);
+  });
+
+  function fmt(s) {
+    const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+    return m + ":" + sec.toString().padStart(2, "0");
+  }
+
+  // ── Visualizer ──
+  const vizCanvas = document.getElementById("vizCanvas");
+  const vCtx = vizCanvas.getContext("2d");
+  function resizeViz() {
+    vizCanvas.width  = vizCanvas.parentElement.clientWidth;
+    vizCanvas.height = vizCanvas.parentElement.clientHeight;
+  }
+  resizeViz();
+  window.addEventListener("resize", resizeViz);
+  const BARS = 48;
+  let barH = Array(BARS).fill(2);
+  function drawViz() {
+    requestAnimationFrame(drawViz);
+    vCtx.clearRect(0, 0, vizCanvas.width, vizCanvas.height);
+    const w = vizCanvas.width / BARS;
+    barH = barH.map(h => {
+      const t = isPlaying ? Math.random() * vizCanvas.height * 0.55 + 4 : 2;
+      return h + (t - h) * 0.18;
+    });
+    barH.forEach((h, i) => {
+      const g = vCtx.createLinearGradient(0, vizCanvas.height, 0, vizCanvas.height - h);
+      g.addColorStop(0, "rgba(99,102,241,0.9)");
+      g.addColorStop(1, "rgba(168,85,247,0.2)");
+      vCtx.fillStyle = g;
+      vCtx.beginPath();
+      vCtx.roundRect(i * w + 2, vizCanvas.height - h, w - 4, h, 3);
+      vCtx.fill();
+    });
+  }
+  drawViz();
+
+  buildPlaylist('all');
+  loadSong(0, false);
+  document.getElementById("albumBg").style.background = coverGradients[0];
+
+  // ── Background Animation ──
+  (function () {
+    const bg = document.getElementById("bgCanvas");
+    const c  = bg.getContext("2d");
+    let W, H;
+    const COLORS = ["#6366f1","#a855f7","#ec4899","#06b6d4","#f59e0b","#10b981","#f43f5e","#38bdf8"];
+    const NOTES  = ["\u266a","\u266b","\u266c","\u266d","\u2669"];
+
+    // Particles
+    let particles = [];
+    function spawnParticle() {
+      particles.push({
+        x: Math.random() * W, y: H + 20,
+        char: NOTES[Math.floor(Math.random() * NOTES.length)],
+        color: COLORS[Math.floor(Math.random() * COLORS.length)],
+        size: Math.random() * 20 + 10,
+        vx: (Math.random() - 0.5) * 1.4,
+        vy: -(Math.random() * 1.8 + 0.6),
+        life: 0, maxLife: Math.random() * 200 + 100,
+        wobble: Math.random() * Math.PI * 2,
+        ws: (Math.random() - 0.5) * 0.06
+      });
+    }
+
+    // Waves
+    const waves = Array.from({length: 6}, (_, i) => ({
+      amp:   20 + i * 18,
+      freq:  0.006 + i * 0.003,
+      speed: 0.012 + i * 0.007,
+      phase: Math.random() * Math.PI * 2,
+      color: COLORS[i % COLORS.length],
+      yRatio: 0.15 + i * 0.14,
+      alpha: 0.05
+    }));
+
+    // Rings
+    let rings = [];
+    function spawnRing() {
+      rings.push({
+        x: Math.random() * W, y: Math.random() * H,
+        r: 0, maxR: Math.random() * 150 + 60,
+        color: COLORS[Math.floor(Math.random() * COLORS.length)],
+        alpha: 0.5, speed: Math.random() * 2 + 1
+      });
+    }
+
+    // Stars
+    let stars = [];
+    function initStars() {
+      stars = Array.from({length: 120}, () => ({
+        x: Math.random() * W, y: Math.random() * H,
+        r: Math.random() * 1.2 + 0.3,
+        alpha: Math.random(), speed: Math.random() * 0.02 + 0.005, dir: 1
+      }));
+    }
+
+    // Orbs (large glowing blobs)
+    let orbs = Array.from({length: 5}, () => ({
+      x: Math.random() * 1000, y: Math.random() * 700,
+      r: Math.random() * 180 + 80,
+      color: COLORS[Math.floor(Math.random() * COLORS.length)],
+      vx: (Math.random() - 0.5) * 0.4,
+      vy: (Math.random() - 0.5) * 0.4,
+      alpha: 0.06
+    }));
+
+    // Equalizer bottom
+    let eqH = Array(80).fill(2);
+
+    function resize() {
+      W = bg.width  = window.innerWidth;
+      H = bg.height = window.innerHeight;
+      initStars();
+    }
+
+    let frame = 0;
+    function draw() {
+      requestAnimationFrame(draw);
+      frame++;
+
+      // Background
+      c.fillStyle = "rgba(13,13,26,0.88)";
+      c.fillRect(0, 0, W, H);
+
+      // Orbs
+      orbs.forEach(o => {
+        o.x += o.vx; o.y += o.vy;
+        if (o.x < -o.r || o.x > W + o.r) o.vx *= -1;
+        if (o.y < -o.r || o.y > H + o.r) o.vy *= -1;
+        const g = c.createRadialGradient(o.x, o.y, 0, o.x, o.y, o.r);
+        g.addColorStop(0, o.color.replace("#","rgba(").replace(/([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i,
+          (_,r,g2,b) => parseInt(r,16)+","+parseInt(g2,16)+","+parseInt(b,16)) + "," + (o.alpha + (isPlaying ? 0.04 : 0)) + ")");
+        g.addColorStop(1, "transparent");
+        c.beginPath(); c.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+        c.fillStyle = g; c.fill();
+      });
+
+      // Stars
+      stars.forEach(s => {
+        s.alpha += s.speed * s.dir;
+        if (s.alpha >= 1 || s.alpha <= 0) s.dir *= -1;
+        c.beginPath(); c.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        c.fillStyle = "rgba(255,255,255," + s.alpha.toFixed(2) + ")";
+        c.fill();
+      });
+
+      // Sine waves
+      waves.forEach(w => {
+        w.phase += w.speed * (isPlaying ? 1.6 : 1);
+        c.beginPath();
+        for (let x = 0; x <= W; x += 3) {
+          const y = H * w.yRatio + Math.sin(x * w.freq + w.phase) * w.amp * (isPlaying ? 1.5 : 1);
+          x === 0 ? c.moveTo(x, y) : c.lineTo(x, y);
+        }
+        c.strokeStyle = w.color;
+        c.globalAlpha = w.alpha + (isPlaying ? 0.07 : 0);
+        c.lineWidth = 1.2; c.stroke(); c.globalAlpha = 1;
+      });
+
+      // Rings
+      if (isPlaying && frame % 40 === 0) spawnRing();
+      if (!isPlaying && frame % 120 === 0) spawnRing();
+      rings = rings.filter(r => r.alpha > 0);
+      rings.forEach(r => {
+        r.r += r.speed; r.alpha -= 0.005;
+        c.beginPath(); c.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+        c.strokeStyle = r.color;
+        c.globalAlpha = Math.max(0, r.alpha);
+        c.lineWidth = 1.5; c.stroke(); c.globalAlpha = 1;
+      });
+
+      // Floating notes
+      if (frame % (isPlaying ? 12 : 40) === 0) spawnParticle();
+      particles = particles.filter(n => n.life < n.maxLife);
+      particles.forEach(n => {
+        n.life++; n.x += n.vx + Math.sin(n.wobble) * 0.6;
+        n.y += n.vy; n.wobble += n.ws;
+        const a = n.life < 20 ? n.life / 20 : n.life > n.maxLife - 30 ? (n.maxLife - n.life) / 30 : 1;
+        c.globalAlpha = a * 0.8;
+        c.font = n.size + "px serif";
+        c.fillStyle = n.color;
+        c.fillText(n.char, n.x, n.y);
+        c.globalAlpha = 1;
+      });
+
+      // Equalizer bars at bottom
+      const bCount = 80, bW = W / bCount;
+      eqH = eqH.map(h => {
+        const t = isPlaying ? Math.random() * 90 + 8 : Math.random() * 8 + 2;
+        return h + (t - h) * 0.15;
+      });
+      eqH.forEach((h, i) => {
+        const g = c.createLinearGradient(0, H, 0, H - h);
+        g.addColorStop(0, COLORS[i % COLORS.length]);
+        g.addColorStop(1, "transparent");
+        c.fillStyle = g; c.globalAlpha = isPlaying ? 0.5 : 0.15;
+        c.fillRect(i * bW + 1, H - h, bW - 2, h);
+        c.globalAlpha = 1;
+      });
+
+      // Spiral effect when playing
+      if (isPlaying) {
+        const cx = W * 0.5, cy = H * 0.5;
+        const t = frame * 0.02;
+        for (let i = 0; i < 3; i++) {
+          const angle = t + (i * Math.PI * 2 / 3);
+          const rx = cx + Math.cos(angle) * (W * 0.35);
+          const ry = cy + Math.sin(angle) * (H * 0.3);
+          const g = c.createRadialGradient(rx, ry, 0, rx, ry, 60);
+          g.addColorStop(0, COLORS[(i + Math.floor(frame / 60)) % COLORS.length].replace("#","rgba(")
+            .replace(/([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i,
+              (_,r,g2,b) => parseInt(r,16)+","+parseInt(g2,16)+","+parseInt(b,16)) + ",0.12)");
+          g.addColorStop(1, "transparent");
+          c.beginPath(); c.arc(rx, ry, 60, 0, Math.PI * 2);
+          c.fillStyle = g; c.fill();
+        }
+      }
+    }
+
+    window.addEventListener("resize", resize);
+    resize(); draw();
+  })();
+</script>
+</body>
+</html>
